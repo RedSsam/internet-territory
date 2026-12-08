@@ -1,0 +1,42 @@
+name: Diagnose Pages API (report via git branch)
+on:
+  workflow_dispatch:
+  push:
+    branches: [diag-trigger]
+permissions:
+  contents: write
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe Pages API and report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -x
+          REPORT=/tmp/report.txt
+          {
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "repo=$GITHUB_REPOSITORY"
+            echo "--- GET /pages ---"
+            code=$(curl -s -o /tmp/get.json -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/pages")
+            echo "GET_HTTP=$code"
+            head -c 600 /tmp/get.json; echo
+            echo "--- POST /pages (source=master:/) ---"
+            code2=$(curl -s -o /tmp/post.json -w '%{http_code}' -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/pages" -f 'source[branch]=master' -f 'source[path]=/')
+            echo "POST_HTTP=$code2"
+            head -c 600 /tmp/post.json; echo
+            echo "--- GET /pages again ---"
+            code3=$(curl -s -o /tmp/get2.json -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/pages")
+            echo "GET2_HTTP=$code3"
+            head -c 600 /tmp/get2.json; echo
+          } > "$REPORT" 2>&1
+          cd /tmp
+          git init -q -b diagnostics diagrepo
+          cd diagrepo
+          cp "$REPORT" report.txt
+          git add -A
+          git -c user.name=diag-bot -c user.email=diag@local commit -qm "diag run $GITHUB_RUN_ID"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push -f origin diagnostics
+          echo DIAG_PUSHED
